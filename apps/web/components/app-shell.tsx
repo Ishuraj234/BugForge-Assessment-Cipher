@@ -1,0 +1,132 @@
+'use client';
+import Link from 'next/link';
+import { usePathname, useRouter } from 'next/navigation';
+import { useEffect, useState } from 'react';
+import { Bell, FolderKanban, LayoutDashboard, LogOut, Moon, Sun, CheckSquare } from 'lucide-react';
+import { useTheme } from 'next-themes';
+import { useAuth } from '@/contexts/auth-context';
+import { Button } from './ui/button';
+import { cn } from '@/lib/utils';
+import { api } from '@/services/api';
+const navigation = [
+  { href: '/dashboard', label: 'Overview', icon: LayoutDashboard },
+  { href: '/projects', label: 'Projects', icon: FolderKanban },
+  { href: '/tasks', label: 'My tasks', icon: CheckSquare },
+];
+export function AppShell({ children }: { children: React.ReactNode }) {
+  const path = usePathname();
+  const router = useRouter();
+  const { theme, setTheme } = useTheme();
+  const { user, signOut } = useAuth();
+  const [notificationCount, setNotificationCount] = useState(0);
+  useEffect(() => {
+    // BUG (fixed here): the bell button below only exposed notificationCount
+    // via aria-label (not visible to sighted users) with no onClick, and this
+    // effect's setInterval was never cleared.
+    // Original code:
+    //   const pollNotifications = () => {
+    //     void api<Array<{ readAt?: string }>>('/notifications').then((notifications) =>
+    //       setNotificationCount(notifications.filter((notification) => !notification.readAt).length),
+    //     );
+    //   };
+    //   pollNotifications();
+    //   setInterval(pollNotifications, 5000);
+    //
+    // Notifications were being fetched successfully in the background
+    // (confirmed in server logs) but were never visible anywhere in the UI,
+    // and since setInterval's return value was never captured/cleared, any
+    // re-mount of this component would stack another un-cleared interval on
+    // top of the previous one.
+    //
+    // Fix: capture the interval id and clear it in the effect's cleanup
+    // function; pair with a visible badge + click-through on the bell below.
+    const pollNotifications = () => {
+      void api<Array<{ readAt?: string }>>('/notifications').then((notifications) =>
+        setNotificationCount(notifications.filter((notification) => !notification.readAt).length),
+      );
+    };
+    pollNotifications();
+    const interval = setInterval(pollNotifications, 5000);
+    return () => clearInterval(interval);
+  }, []);
+  return (
+    <div className="min-h-screen md:grid md:grid-cols-[240px_1fr]">
+      <aside className="border-r bg-card p-5">
+        <Link href="/dashboard" className="mb-10 flex items-center gap-2 text-xl font-bold">
+          <span className="grid h-8 w-8 place-items-center rounded-lg bg-primary text-white">
+            B
+          </span>
+          BugForge
+        </Link>
+        <nav className="space-y-1">
+          {navigation.map(({ href, label, icon: Icon }) => (
+            <Link
+              key={href}
+              href={href}
+              className={cn(
+                'flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium',
+                path.startsWith(href) ? 'bg-primary text-white' : 'hover:bg-muted',
+              )}
+            >
+              <Icon size={18} />
+              {label}
+            </Link>
+          ))}
+        </nav>
+        <div className="mt-10 border-t pt-5">
+          <p className="px-3 text-sm font-medium">{user?.name ?? 'Workspace member'}</p>
+          <p className="px-3 text-xs text-slate-500">{user?.email}</p>
+          <Button
+            variant="ghost"
+            className="mt-3 w-full justify-start gap-3"
+            onClick={() => {
+              signOut();
+              router.push('/login');
+            }}
+          >
+            <LogOut size={18} />
+            Sign out
+          </Button>
+        </div>
+      </aside>
+      <main>
+        <header className="flex h-16 items-center justify-end gap-2 border-b px-6">
+          {/*
+            BUG (fixed below): the bell had no visible unread indicator and
+            no click handler at all.
+            Original code:
+              <Button variant="ghost" size="icon" aria-label={`Notifications (${notificationCount})`}>
+                <Bell size={18} />
+              </Button>
+            notificationCount was computed correctly but only ever exposed
+            through aria-label, which sighted users never see, and clicking
+            the bell did nothing.
+          */}
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={`Notifications (${notificationCount} unread)`}
+            className="relative"
+            onClick={() => router.push('/tasks')}
+          >
+            <Bell size={18} />
+            {notificationCount > 0 && (
+              <span className="absolute -right-0.5 -top-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-red-500 px-1 text-[10px] font-semibold text-white">
+                {notificationCount > 9 ? '9+' : notificationCount}
+              </span>
+            )}
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Toggle theme"
+            onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+          >
+            {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
+          </Button>
+        </header>
+        <div className="mx-auto max-w-7xl p-6">{children}</div>
+      </main>
+    </div>
+  );
+}
